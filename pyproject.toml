@@ -1,0 +1,19 @@
+[project]
+name = "fridge-monitor"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "yayaya", email = "D1515418@o365.fcu.edu.tw" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "paho-mqtt>=2.2.0",
+]
+
+[project.scripts]
+fridge-monitor = "fridge_monitor:main"
+
+[build-system]
+requires = ["uv_build>=0.12.13,<0.13.0"]
+build-backend = "uv_build"
