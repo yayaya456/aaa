@@ -1,44 +1,70 @@
-### 接線表
+# 宿舍冰箱防偷吃與智慧監控系統 (115-1 期末專題)
 
-| 元件名稱 | 元件腳位 | ESP32 腳位 | 工作電壓 | 備註 |
-| :--- | :--- | :--- | :--- | :--- |
-| **HC-SR04 超音波** | VCC / GND | 5V (VIN) / GND | 5V | 偵測靠近與開門距離 |
-| **HC-SR04 超音波** | TRIG / ECHO | GPIO 5 / GPIO 18 | 3.3V~5V | 距離小於門檻觸發警報 |
-| **DHT11 溫濕度** | VCC / GND | 3.3V / GND | 3.3V | 監測環境/內部溫濕度 |
-| **DHT11 溫濕度** | DATA | GPIO 15 | 3.3V | 數位訊號輸出 |
-| **主動式蜂鳴器** | I/O (+) / GND (-) | GPIO 25 / GND | 3.3V | PWM 驅動現場聲響警示 |
+* **學號 / 姓名**：D1515418 黃文佑
+* **專題目標**：透過 ESP32 搭配超音波感測器即時偵測冰箱周圍人員靠近時間，當異常停留超過警戒秒數時自動觸發蜂鳴器警報，並透過 MQTT 協定將狀態即時同步至電腦端 Python 程式與 Node-RED 儀表板，支援遠端一鍵靜音與歷史警報次數統計。
 
 ---
 
-## 4. MQTT Topic 規劃表
+## 一、 系統架構與硬體接線
 
-| Topic | 方向 | Payload 範例 | QoS | Retain | 說明 |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| `D1515418/aita/esp32/fridge/status` | ESP32 → Broker | `{"temp": 24.5, "hum": 60.0, "dist": 12.3, "close_sec": 6, "alarm": true}` | 1 | 否 | 每 1 秒定時上報感測數據、靠近秒數與警報狀態 |
-| `D1515418/aita/esp32/fridge/cmd` | Dashboard → ESP32 | `mute_alarm` | 1 | 否 | 遠端控制蜂鳴器靜音（目標離開後自動重置） |
+### 1. 硬體清單
+* **微控制器**：ESP32 開發板（燒錄 MicroPython 韌體）
+* **距離感測器**：HC-SR04 超音波測距模組
+* **警報輸出**：蜂鳴器模組（PWM 控制音量）
 
-* **QoS 與 Retain 選擇理由**：上報與控制皆採用 **QoS 1**，確保警報與靜音指令至少送達一次；控制指令關閉 **Retain**（設為否），避免舊的靜音指令殘留在 Broker 導致下次開機或重新連線時誤觸靜音。
-* **失效處理**：當 Wi-Fi 斷線、Broker 連線失敗或感測器讀取回傳 `None` / 異常值時，程式透過 `try/except` 捕捉例外並切換為離線警報模式、在背景自動重連，確保現場防盜警示持續運作不當機。
+### 2. ESP32 腳位接線表
+
+| 感測器 / 模組 | 模組腳位 | ESP32 腳位 | 說明 |
+| :--- | :--- | :--- | :--- |
+| **HC-SR04 超音波** | VCC | 5V / VIN | 電源正極 |
+| **HC-SR04 超音波** | GND | GND | 電源負極 |
+| **HC-SR04 超音波** | TRIG | **GPIO 5** | 觸發發射超音波訊號 |
+| **HC-SR04 超音波** | ECHO | **GPIO 18** | 接收超音波回波訊號 |
+| **蜂鳴器 (Buzzer)** | I/O (+) | **GPIO 25** | PWM 警報音輸出（頻率 2000Hz） |
+| **蜂鳴器 (Buzzer)** | GND (-) | GND | 電源負極 |
 
 ---
 
-## 5. 安裝與執行步驟
+## 二、 專案資料夾結構
 
-### 步驟一：啟動電腦端 Python 監控與紀錄程式
-1. 進入專案根目錄並同步 `uv` 虛擬環境：
+```text
+115-1_FinalProject_D1515418_黃文佑/
+├── .gitignore                 # 排除 .venv、__pycache__ 與真實帳密設定檔
+├── pyproject.toml             # uv 專案套件設定檔（paho-mqtt）
+├── uv.lock                    # uv 套件版本鎖定檔
+├── README.md                  # 專案說明文件
+├── data/                      # 自動生成的數據紀錄資料夾
+│   └── fridge_log.csv         # 電腦端接收 MQTT 後寫入的歷史紀錄
+├── docs/                      # 通訊規範文件
+│   └── topics.md              # MQTT 主題與 JSON 資料格式說明
+├── esp32/                     # ESP32 微控制器端程式碼
+│   ├── main.py                # ESP32 主程式（測距、蜂鳴器控制與 MQTT 收發）
+│   └── wifi_config.example.py # Wi-Fi 與 MQTT 設定範本
+├── node-red/                  # Node-RED 儀表板流程檔
+├── slides/                    # 期末專題簡報
+├── video/                     # 專題操作演示影片
+└── src/                       # 電腦端 Python 主程式（模組化拆分）
+    ├── main.py                # 電腦端入口程式（MQTT 訂閱、互動控制、CLI 門檻設定）
+    └── helper.py              # 輔助函式模組（CSV 讀寫、遞迴統計歷史警報次數）
+```
+
+---
+
+## 三、 操作與執行步驟
+
+### 步驟 1：設定與啟動 ESP32 端
+1. 參考 `esp32/wifi_config.example.py` 建立 `esp32/wifi_config.py`（或直接在 `esp32/main.py` 填入 2.4GHz Wi-Fi 與 MQTT 帳密）。
+2. 使用 Thonny 連接 ESP32，將 `esp32/main.py` 上傳並執行。
+3. 運作邏輯：每 1 秒測距一次，當距離小於 **20.0 cm** 時開始累計靠近秒數；達到 **6 秒** 時啟動蜂鳴器警報，直到人員離開或收到遠端靜音指令為止。
+
+### 步驟 2：啟動電腦端監控程式
+1. 確認電腦已安裝 `uv`，於專案根目錄開啟終端機並同步套件環境：
    ```bash
    uv sync
    ```
-2. 執行主程式（支援 CLI 互動輸入警報門檻與查看遞迴統計結果）：
+2. 執行電腦端主程式：
    ```bash
    uv run src/main.py
    ```
-
-### 步驟二：設定 ESP32 端程式
-1. 開啟 `esp32/main.py`，於程式上方填入 Wi-Fi 名稱、密碼與 MQTT Broker 連線資訊（格式可參考 `esp32/wifi_config.example.py`）。
-2. 使用 Thonny 將 `esp32/main.py` 上傳至 ESP32 開發板並執行。
-
-### 步驟三：啟動 Node-RED 儀表板
-1. 啟動本地端 Node-RED（預設埠號 `1880`）。
-2. 點選右上角選單「匯入 (Import)」，選擇 `node-red/flow.json`，填入 MQTT Broker 帳號密碼並點擊「部署 (Deploy)」。
-3. 開啟 `http://127.0.0` 即可檢視即時圖表與操作遠端靜音按鈕。
+3. 依照畫面提示輸入自訂的警戒秒數門檻（直接按 Enter 預設為 6 秒），程式即開始即時監聽 MQTT 狀態並自動寫入 `data/fridge_log.csv`。
+4. **遠端控制**：當警報響起時，在終端機輸入 **`m`** 並按 Enter，即可發送 `mute_alarm` 指令遠端關閉 ESP32 蜂鳴器；輸入 **`q`** 可結束程式。
