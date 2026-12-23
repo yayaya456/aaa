@@ -22,7 +22,7 @@ def save_to_csv(filename: str, data: dict) -> bool:
             }
             writer.writerow(row)
         return True
-    except Exception as e:
+    except (OSError, csv.Error, TypeError, ValueError) as e:
         print(f"[錯誤] 寫入 CSV 檔案失敗：{e}")
         return False
 
